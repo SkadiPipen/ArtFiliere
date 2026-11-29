@@ -32,7 +32,7 @@ export default function PortfolioAvailability({ artistId }: { artistId: number }
       {!error && !works.length && <Text>No works yet.</Text>}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
         {works.map(work => <TouchableOpacity key={work.id} onPress={() => router.push('/my-portfolio')} style={{ flex: 1, minWidth: 110 }}>
-          {!!work.image_data && <ProductImage source={{ uri: work.image_data }} style={{ width: '100%', aspectRatio: 1, borderRadius: 12 }} />}
+          {!!work.image_data && <ProductImage source={{ uri: work.image_data }} style={{ width: '100%', aspectRatio: 1, borderRadius: 12 }} aiGenerated={work.ai_generated} />}
           <Text numberOfLines={1}>{work.title}</Text>
         </TouchableOpacity>)}
       </View>

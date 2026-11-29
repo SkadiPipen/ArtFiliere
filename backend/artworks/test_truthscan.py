@@ -11,7 +11,8 @@ from django.utils import timezone
 
 from .ai_detector import DetectorUnavailable, ScreeningPending, screen_image, screen_upload, screening_configuration
 from .hashing import decode_image_data
-from .models import ArtworkAIScan
+from .models import Artwork, ArtworkAIScan
+from .serializers import ArtworkSerializer
 from .tests import image_data_url
 
 
@@ -39,6 +40,18 @@ class TruthScanTests(TestCase):
         upload.json.side_effect = AssertionError('A successful storage PUT has no JSON body')
         return [response(self.location), upload, response({'id': self.job, 'status': 'pending'}),
                 response(payload or completed())]
+
+    def test_public_badge_requires_approval_and_an_ai_flag(self):
+        field = ArtworkSerializer().fields['ai_generated']
+        for status, screening, expected in (
+            ('approved', {'status': 'review_required', 'review_status': 'cleared'}, True),
+            ('pending', {'status': 'review_required', 'review_status': 'cleared'}, False),
+            ('approved', {'status': 'review_required', 'review_status': 'approved_with_label'}, True),
+            ('approved', {}, False),
+        ):
+            with self.subTest(status=status, screening=screening):
+                artwork = Artwork(status=status, ai_screening=screening)
+                self.assertEqual(field.to_representation(field.get_attribute(artwork)), expected)
 
     def test_credit_rejection_is_actionable_cached_and_does_not_expose_secrets(self):
         rejected = response({'error': 'Not enough credits. unit-test-secret https://private.example/upload'}, status=403)

@@ -86,8 +86,20 @@ class Artwork(models.Model):
                 & models.Q(edition_size__isnull=False)) | (models.Q(physical_format__in=['original', 'print'], edition_size__isnull=True)), name='physical_edition_size'),
         ]
 
+    @property
+    def is_ai_generated(self):
+        screening = self.ai_screening or {}
+        return (self.status == self.Status.APPROVED
+                and screening.get('status') == 'review_required')
+
     def __str__(self):
         return self.title
+
+
+def takedown_reason(artwork):
+    if artwork.status != Artwork.Status.REMOVED:
+        return None
+    return artwork.review_logs.filter(action='takedown').order_by('-created_at', '-pk').values_list('reason', flat=True).first()
 
 
 class ArtworkReviewLog(models.Model):

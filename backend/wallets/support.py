@@ -67,7 +67,7 @@ def references(item, user):
     if kind == 'own_artwork':
         rows = Artwork.objects.filter(artist=user)
         if item['id'] == 'rejected_artwork':
-            rows = rows.filter(status=Artwork.Status.DECLINED)
+            rows = rows.filter(status__in=[Artwork.Status.DECLINED, Artwork.Status.REMOVED])
         return rows.order_by('-created_at'), 'artwork'
     if kind == 'artwork':
         return Artwork.objects.filter(Q(status=Artwork.Status.APPROVED) | Q(artist=user)).order_by('-created_at'), 'artwork'
@@ -82,10 +82,13 @@ def references(item, user):
 
 
 def reference_data(obj, kind, image=False):
+    from artworks.models import takedown_reason
+
     artwork = obj.artwork if kind in ('payment', 'auction') else obj if kind == 'artwork' else None
     return dict(id=obj.pk, kind=kind, title=artwork.title if artwork else obj.title,
                 status=obj.status, date=obj.created_at.isoformat(),
                 decline_reason=obj.decline_reason if kind == 'artwork' else None,
+                takedown_reason=takedown_reason(obj) if kind == 'artwork' else None,
                 image=artwork.image_data if image and artwork else None,
                 label=f"Transaction #{obj.pk}" if kind == 'payment' else f"{kind.title()} #{obj.pk}")
 

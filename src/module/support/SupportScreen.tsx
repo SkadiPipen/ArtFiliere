@@ -16,7 +16,7 @@ import { ArrowLeft, RefreshCw, RotateCcw, ShieldCheck, Inbox, UserCheck, ArrowRi
 
 type Concern = { id: string; label: string; category: string; reference: string };
 type FAQ = { id: string; question: string; answer: string; concern: string };
-type Reference = { id: number; kind: string; title: string; status: string; date: string; image?: string; label: string; decline_reason?: string };
+type Reference = { id: number; kind: string; title: string; status: string; date: string; image?: string; label: string; decline_reason?: string; takedown_reason?: string };
 type AccountSuggestion = { username: string; profile_image: string | null };
 type ReportedProfile = { id: number; username: string; name: string; role: string; joined_at: string; bio: string; restricted: boolean; artworks: { id: number; title: string; image_data: string }[] };
 type Ticket = { reported_username?: string; reported_user?: { id: number; username: string; role: string }; assigned_to_id?: number | null; assigned_to?: string; transfer_to_id?: number | null; transfer_to?: string; can_handle?: boolean; department_label: string; id: number; number: string; label: string; requester: string; status: string; reference?: Reference; details?: string; evidence?: string; image_data?: string; evidence_images?: string[]; created_at: string; replies?: { id: number; message: string; sender: string; is_staff: boolean; created_at: string }[] };
@@ -168,7 +168,7 @@ export default function SupportScreen({ moderator = false, initialPaymentId, ini
       }
       const records = await request<Page<Reference>>(`references/?concern=rejected_artwork&reference_id=${initialArtworkId}`);
       const artwork = records.results.find(r => r.id === initialArtworkId);
-      if (!artwork) throw Error('This artwork is no longer rejected or is unavailable to your account.');
+      if (!artwork) throw Error('This artwork is no longer eligible for an appeal or is unavailable to your account.');
       setConcern(item); setCategory(item.category); setReference(artwork);
       setRefs(records); setMode('new');
     });
@@ -226,7 +226,7 @@ export default function SupportScreen({ moderator = false, initialPaymentId, ini
         </View>}
         {mode === 'new' ? <>
           <View style={s.introduction}><Text style={s.bubbleText}>Welcome to ArtFilier support. Choose a topic below. This guided chat can answer common questions or send a report to our support team.</Text></View>
-          {catalog.concerns.some(c => c.id === 'rejected_artwork') && <Button disabled={busy} onPress={() => { const item = catalog.concerns.find(c => c.id === 'rejected_artwork'); if (item) chooseConcern(item); }}>Appeal a rejected artwork</Button>}
+          {catalog.concerns.some(c => c.id === 'rejected_artwork') && <Button disabled={busy} onPress={() => { const item = catalog.concerns.find(c => c.id === 'rejected_artwork'); if (item) chooseConcern(item); }}>Appeal an artwork decision</Button>}
           <View style={s.options}>{[...new Set(catalog.concerns.map(c => c.category)), 'FAQs'].map(c => <Button key={c} disabled={busy} onPress={() => setCategory(c)}>{c}</Button>)}</View>
           {helpOpen && <ContentModal visible transparent animationType="fade" accessibilityLabel={category} onRequestClose={() => { if (!busy) reset(); }}>
             <KeyboardAvoidingView style={s.helpOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -248,9 +248,16 @@ export default function SupportScreen({ moderator = false, initialPaymentId, ini
               {refs.results.map(r => <TouchableOpacity accessibilityRole="button" disabled={busy} key={r.id} style={s.record} onPress={() => setReference(r)}>{!!r.image && <Image source={{ uri: r.image }} style={s.thumb} />}<View style={s.flex}><Text style={s.bold}>{r.title}</Text><Text style={s.muted}>{r.label} · {r.status}</Text><Text style={s.muted}>{new Date(r.date).toLocaleDateString()}</Text></View></TouchableOpacity>)}
               {refs.next_offset !== null && <Button disabled={busy} onPress={() => run(() => loadReferences(concern, refs.next_offset!, appliedSearch))}>More records</Button>}
             </>}
-            {reference && <><Bubble mine>{reference.label}: {reference.title}</Bubble>{concern.id === 'rejected_artwork' && !!reference.decline_reason && <Bubble>Rejection reason: {reference.decline_reason}</Bubble>}{!review && <Button disabled={busy} onPress={() => setReference(null)}>Choose a different record</Button>}</>}
+            {reference && <><Bubble mine>{reference.label}: {reference.title}</Bubble>
+              {concern.id === 'rejected_artwork' && (reference.status === 'removed'
+                ? !!reference.takedown_reason && <Bubble>Takedown reason: {reference.takedown_reason}</Bubble>
+                : !!reference.decline_reason && <Bubble>Rejection reason: {reference.decline_reason}</Bubble>)}
+              {!review && <Button disabled={busy} onPress={() => setReference(null)}>Choose a different record</Button>}</>}
             {ready && (!review ? <>
-              <Bubble>{concern.id === 'rejected_artwork' ? 'Explain why your artwork should be reconsidered. Include ownership evidence or describe how you addressed the feedback. The Creative Moderator will review your appeal.' : 'Please describe what happened. You can attach up to three photos. Do not include passwords, payment card numbers, or private keys.'}</Bubble>
+              <Bubble>{concern.id === 'rejected_artwork' ? (reference?.status === 'removed'
+                ? 'Explain why your artwork should be reposted. Include any evidence that addresses the takedown reason. A Creative Moderator will review your appeal.'
+                : 'Explain why your artwork should be reconsidered. Include ownership evidence or describe how you addressed the feedback. A Creative Moderator will review your appeal.')
+                : 'Please describe what happened. You can attach up to three photos. Do not include passwords, payment card numbers, or private keys.'}</Bubble>
               {accountReport && <>
                 <Text style={s.bold}>Reported account username (required)</Text>
                 <TextInput accessibilityLabel="Reported account username" autoCapitalize="none" autoCorrect={false} maxLength={151} style={s.input} value={reportedUsername} onChangeText={value => { setReportedUsername(value); setChosenAccount(null); }} placeholder="Exact username, with or without @" />
@@ -298,6 +305,8 @@ export default function SupportScreen({ moderator = false, initialPaymentId, ini
             <Text style={s.caseTitle}>{selected.label}</Text>
             <View style={s.caseMeta}><Text style={s.muted}>From {selected.requester}</Text><Text style={s.muted}>{selected.department_label}</Text><Text style={s.muted}>{new Date(selected.created_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</Text></View>
             {selected.reference && <Text style={s.caseReference}>{selected.reference.label}: {selected.reference.title}</Text>}
+            {selected.reference?.status === 'removed' && !!selected.reference.takedown_reason &&
+              <Text style={s.muted}>Takedown reason: {selected.reference.takedown_reason}</Text>}
           </View>
           <View style={[s.caseLayout, { flexDirection: width >= 1000 ? 'row' : 'column' }]}>
             <View style={[s.caseMain, width < 1000 && { width: '100%', flex: undefined }]}>

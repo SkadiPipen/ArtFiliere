@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from django.conf import settings
 
-from .models import Artwork
+from .models import Artwork, takedown_reason
 from .categories import CATEGORIES, category_ids
 
 
@@ -18,7 +18,14 @@ class ArtworkSerializer(serializers.ModelSerializer):
     average_rating = serializers.SerializerMethodField()
     review_count = serializers.SerializerMethodField()
     ai_screening = serializers.SerializerMethodField()
+    ai_generated = serializers.BooleanField(source='is_ai_generated', read_only=True)
     inventory = serializers.SerializerMethodField()
+    takedown_reason = serializers.SerializerMethodField()
+
+    def get_takedown_reason(self, artwork):
+        if self.context.get('include_screening') or self.context.get('include_similarity'):
+            return takedown_reason(artwork)
+        return None
 
     def get_inventory(self, artwork):
         from .inventory import inventory_summary
@@ -67,6 +74,7 @@ class ArtworkSerializer(serializers.ModelSerializer):
             "additional_images",
             "status",
             "decline_reason",
+            "takedown_reason",
             "created_at",
             "similarity_matches",
             # added for auc
@@ -84,6 +92,7 @@ class ArtworkSerializer(serializers.ModelSerializer):
             "average_rating",
             "review_count",
             "ai_screening",
+            "ai_generated",
             "automated_block_reason",
         ]
         extra_kwargs = {

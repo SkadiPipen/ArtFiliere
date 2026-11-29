@@ -9,7 +9,7 @@ from messaging.models import Agreement, AgreementTemplate, Conversation
 from wallets.models import PaymentSession
 from blockchain.provenance import check_checkout, OwnershipConflict
 from .inventory import inventory_summary, listing_inventory, validate_copy_rights
-from .models import Artwork
+from .models import Artwork, ArtworkReviewLog
 from .serializers import ArtworkSerializer
 
 
@@ -86,6 +86,57 @@ class PhysicalInventoryTests(TestCase):
         self.assertEqual(self.art.status, Artwork.Status.REMOVED)
         self.assertEqual(artist_portfolio(self.artist), [])
         self.assertTrue(PaymentSession.objects.filter(pk=payment.pk, status='paid').exists())
+
+    def test_staff_takedown_notifies_each_license_party_once(self):
+        from notifications.models import UserNotification
+        from .views import ArtworkTakedownView
+
+        factory = APIRequestFactory()
+        view = ArtworkTakedownView.as_view()
+        self.agreements[2].buyer_signed_at = None
+        self.agreements[2].save(update_fields=['buyer_signed_at'])
+        payment = self.payment(0, 'paid')
+        moderator = User.objects.create(username='stock-mod', email='stock-mod@example.com',
+                                        firebase_uid='stock-mod', role=User.Role.CREATIVE_MODERATOR)
+        admin = User.objects.create(username='stock-admin', email='stock-admin@example.com',
+                                    firebase_uid='stock-admin', role=User.Role.PLATFORM_ADMIN)
+
+        reason = 'The listing uses an image without the rights holder’s permission.'
+
+        def take_down(actor, takedown_reason=reason):
+            with patch.object(ArtworkTakedownView, 'get_request_user', return_value=actor):
+                return view(factory.post('/', {'reason': takedown_reason}, format='json'), artwork_id=self.art.pk)
+
+        self.assertEqual(take_down(self.buyers[0]).status_code, 403)
+        self.assertEqual(take_down(moderator, '  ').status_code, 400)
+        self.assertEqual(take_down(moderator, 'x' * 501).status_code, 400)
+        self.assertEqual(take_down(moderator).status_code, 200)
+        self.assertEqual(take_down(admin).status_code, 200)
+        self.art.refresh_from_db()
+        self.assertEqual(self.art.status, Artwork.Status.REMOVED)
+        review = ArtworkReviewLog.objects.get(artwork=self.art)
+        self.assertEqual(review.actor, moderator)
+        self.assertEqual(review.reason, reason)
+        notifications = UserNotification.objects.filter(artwork=self.art)
+        self.assertCountEqual(notifications.values_list('user_id', flat=True),
+                              [self.artist.pk, self.buyers[0].pk, self.buyers[1].pk])
+        self.assertFalse(notifications.exclude(message__contains=reason).exists())
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, PaymentSession.Status.PAID)
+
+        from .views import ArtworkRepostView
+
+        def repost(actor):
+            with patch.object(ArtworkRepostView, 'get_request_user', return_value=actor):
+                return ArtworkRepostView.as_view()(factory.post('/'), artwork_id=self.art.pk)
+
+        self.assertEqual(repost(self.buyers[0]).status_code, 403)
+        self.assertEqual(repost(admin).status_code, 200)
+        self.assertEqual(repost(moderator).status_code, 200)
+        self.art.refresh_from_db()
+        self.assertEqual(self.art.status, Artwork.Status.APPROVED)
+        self.assertEqual(ArtworkReviewLog.objects.get(artwork=self.art, action='repost').actor, admin)
+        self.assertEqual(notifications.filter(title='Artwork post restored', user=self.artist).count(), 1)
 
     def test_settlement_is_counted_once_and_listing_only_sells_out_at_zero(self):
         first = self.payment(0)

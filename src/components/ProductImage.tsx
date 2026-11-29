@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import { Image, Platform, StyleSheet, View, type ImageProps, type ImageStyle, type ViewStyle } from 'react-native';
 import Svg, { Defs, Pattern, Rect, Text as SvgText } from 'react-native-svg';
+import { Text } from '@/components/Typography';
 
 /** Watermarks displayed artwork previews. The source file and download remain unchanged. */
-export default function ProductImage({ style, onLayout, onLoad, resizeMode = 'cover', ...imageProps }: ImageProps) {
+export default function ProductImage({ style, onLayout, onLoad, resizeMode = 'cover', showWatermark = true, aiGenerated = false, aiBadgeTop = 8, ...imageProps }: ImageProps & {
+  showWatermark?: boolean;
+  aiGenerated?: boolean;
+  aiBadgeTop?: number;
+}) {
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [intrinsic, setIntrinsic] = useState({ width: 0, height: 0 });
   const source = imageProps.source;
@@ -49,7 +54,7 @@ export default function ProductImage({ style, onLayout, onLoad, resizeMode = 'co
     onLayout?.(event);
   }}>
     <Image {...imageProps} onLoad={handleLoad} resizeMode={resizeMode} style={[StyleSheet.absoluteFill, { borderRadius: flat.borderRadius } as ImageStyle]} />
-    {size.width > 0 && size.height > 0 && (!contained || scale > 0) && <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{ position: 'absolute', overflow: 'hidden' }, watermarkBounds, { pointerEvents: 'none' }]}>
+    {showWatermark && size.width > 0 && size.height > 0 && (!contained || scale > 0) && <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{ position: 'absolute', overflow: 'hidden' }, watermarkBounds, { pointerEvents: 'none' }]}>
       <Svg width="100%" height="100%" {...(Platform.OS === 'web' ? { 'aria-hidden': true, focusable: false } : { accessible: false })}>
         <Defs><Pattern id={patternId} width={tileWidth} height={tileHeight} patternUnits="userSpaceOnUse" patternTransform="rotate(-28)">
           <SvgText x={4} y={fontSize * 1.7} fontSize={fontSize} fontWeight="700" letterSpacing={1.5} fill="rgba(255,255,255,0.38)" stroke="rgba(40,24,24,0.24)" strokeWidth={0.5}>ARTFILIER</SvgText>
@@ -58,8 +63,11 @@ export default function ProductImage({ style, onLayout, onLoad, resizeMode = 'co
       </Svg>
 
     </View>}
+    {aiGenerated && <View pointerEvents="none" style={[s.aiBadge, { top: aiBadgeTop }]}><Text style={s.aiLabel}>AI generated</Text></View>}
   </View>;
 }
 const s = StyleSheet.create({
   frame: { overflow: 'hidden' },
+  aiBadge: { position: 'absolute', left: 12, backgroundColor: 'rgba(65, 65, 65, 0.72)', borderRadius: 5, paddingHorizontal: 6, paddingVertical: 3 },
+  aiLabel: { color: '#FFF', fontSize: 11, fontWeight: '600' },
 });

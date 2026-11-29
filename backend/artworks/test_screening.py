@@ -70,8 +70,12 @@ class ArtworkScreeningTests(TestCase):
         self.assertEqual(response.data['automated_block_reason'], '')
         self.assertEqual(response.data['ai_screening']['review_status'], 'pending')
         self.assertEqual(self.call(ArtworkView, None, artwork_id=pk).status_code, 404)
-        self.assertEqual(self.call(ArtworkReviewView, self.mod, 'patch', {'status': 'approved'}, artwork_id=pk).status_code, 409)
-        self.assertEqual(self.call(ArtworkAIReviewView, self.mod, 'patch', {'note': 'Reviewed sketches and original process files.'}, artwork_id=pk).status_code, 200)
+        Artwork.objects.filter(pk=pk).update(sha256_hash=None)
+        self.assertEqual(self.call(ArtworkReviewView, self.mod, 'patch', {'status': 'approved'}, artwork_id=pk).status_code, 200)
+        public_artwork = self.call(ArtworkView, None, artwork_id=pk)
+        self.assertEqual(public_artwork.status_code, 200)
+        self.assertTrue(public_artwork.data['ai_generated'])
+        self.assertIsNone(public_artwork.data['ai_screening'])
 
     def test_ai_threshold_is_inclusive_and_below_threshold_is_normal_review(self):
         below = self.submit(.799, image_data=image_data_url(quality=55))
@@ -82,11 +86,27 @@ class ArtworkScreeningTests(TestCase):
         self.assertEqual(at.data['ai_screening']['status'], 'review_required')
         self.assertFalse(at.data['automated_block_reason'])
 
-    def test_legacy_manual_ai_flag_still_requires_documented_clearance(self):
+    def test_moderator_can_approve_flagged_artwork_with_public_label(self):
+        for block in ('', 'high_ai_score'):
+            with self.subTest(block=block):
+                artwork = Artwork.objects.create(
+                    artist=self.artist, title='Flagged artwork', price=10, image_data=self.image,
+                    status='declined' if block else 'pending', automated_block_reason=block,
+                    ai_screening={**screening(.9), 'status': 'auto_blocked' if block else 'review_required',
+                                  'review_status': 'pending'},
+                )
+                payload = {'status': 'approved'}
+                self.assertEqual(self.call(ArtworkReviewView, self.artist, 'patch', payload, artwork_id=artwork.pk).status_code, 403)
+                result = self.call(ArtworkReviewView, self.mod, 'patch', payload, artwork_id=artwork.pk)
+                self.assertEqual(result.status_code, 200)
+                self.assertTrue(result.data['ai_generated'])
+                self.assertEqual(result.data['automated_block_reason'], '')
+                self.assertEqual(result.data['ai_screening']['review_status'], 'approved_with_label')
+
+    def test_moderator_can_still_record_ai_clearance_with_documented_evidence(self):
         legacy = {**screening(.9), 'status': 'review_required', 'review_status': 'pending'}
         artwork = Artwork.objects.create(artist=self.artist, title='Legacy held artwork', price=10, image_data=self.image, ai_screening=legacy)
         pk = artwork.pk
-        self.assertEqual(self.call(ArtworkReviewView, self.mod, 'patch', {'status': 'approved'}, artwork_id=pk).status_code, 409)
         self.assertEqual(self.call(ArtworkAIReviewView, self.artist, 'patch', {'note': 'Reviewed sketches and original process files.'}, artwork_id=pk).status_code, 403)
         self.assertEqual(self.call(ArtworkAIReviewView, self.mod, 'patch', {'note': 'short'}, artwork_id=pk).status_code, 400)
         cleared = self.call(ArtworkAIReviewView, self.mod, 'patch', {'note': 'Reviewed sketches and original process files.'}, artwork_id=pk)
@@ -171,13 +191,12 @@ class ArtworkScreeningTests(TestCase):
         ArtworkSimilarityMatch.objects.create(artwork=artwork, reference_artwork=reference,
             phash_distance=2, dhash_distance=3, confidence_score=.92, review_status='auto_blocked')
         payload = {'status': 'approved', 'review_note': 'Verified original process files and permission to repost.'}
-        self.assertEqual(self.call(ArtworkReviewView, self.mod, 'patch', payload, artwork_id=artwork.pk).status_code, 409)
-        cleared = self.call(ArtworkAIReviewView, self.mod, 'patch', {'note': 'Reviewed original sketches and process files.'}, artwork_id=artwork.pk)
-        self.assertEqual(cleared.status_code, 200)
+        self.assertEqual(self.call(ArtworkReviewView, self.mod, 'patch', {'status': 'approved'}, artwork_id=artwork.pk).status_code, 400)
         response = self.call(ArtworkReviewView, self.mod, 'patch', payload, artwork_id=artwork.pk)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['status'], 'approved')
         self.assertEqual(response.data['automated_block_reason'], '')
+        self.assertTrue(response.data['ai_generated'])
 
     def test_legacy_similarity_auction_restores_only_a_valid_schedule(self):
         from datetime import timedelta

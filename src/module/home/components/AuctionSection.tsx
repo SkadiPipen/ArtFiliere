@@ -50,7 +50,7 @@ export default function AuctionSection({ onSelect, items }: AuctionSectionProps)
             onPress={() => onSelect(item, "Auction")}
           >
             <View style={styles.imageWrapper}>
-              <ProductImage source={{ uri: item.image }} style={styles.cardImg} />
+              <ProductImage source={{ uri: item.image }} style={styles.cardImg} aiGenerated={item.ai_generated} aiBadgeTop={36} />
               {hoveredId === item.id && <LinearGradient
                 colors={['transparent', 'rgba(20, 16, 16, 0.6)', 'rgba(20, 16, 16, 0.78)']}
                 locations={[0, 0.4, 1]}

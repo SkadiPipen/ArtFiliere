@@ -4,6 +4,7 @@ from django.test import TestCase
 from django.utils import timezone
 from users.models import User, ActivityLog
 from artworks.models import Artwork
+from messaging.models import Agreement, Message
 from fulfillment.models import DownloadFingerprint
 from fulfillment.fingerprint_lookup import FingerprintLookupView
 from . import test_provenance as fixtures
@@ -98,6 +99,17 @@ class ArtworkHistoryTests(TestCase):
         snapshot.terms['license_type'] = 'commercial'
         with self.assertRaises(ValidationError):
             snapshot.save()
+
+    def test_agreement_history_distinguishes_renegotiated_and_cancelled_offers(self):
+        original = self.agreement
+        revised = self.agreement_for(self.art, self.artist, self.buyer)
+        Agreement.objects.filter(pk=original.pk).update(status='cancelled', closure_reason='superseded')
+        Agreement.objects.filter(pk=revised.pk).update(status='cancelled', closure_reason='cancelled', revision_of=original)
+        Message.objects.create(conversation=revised.conversation, sender=self.artist, agreement=revised,
+                               message_type=Message.Type.AGREEMENT, body='Sent back to renegotiate')
+        result = self.call(ArtworkHistoryView, self.admin)
+        statuses = {row['id']: row['status'] for row in result.data['sections']['agreements']}
+        self.assertEqual(statuses, {original.pk: 'renegotiated', revised.pk: 'cancelled'})
 
     def test_registration_labels_artist_and_initial_owner_without_a_buyer(self):
         result = self.call(ArtworkHistoryView, self.admin)

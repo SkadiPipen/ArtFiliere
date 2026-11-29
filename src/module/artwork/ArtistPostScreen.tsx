@@ -1,5 +1,5 @@
 import AuctionScheduleField from './components/AuctionScheduleField';
-import ArtworkSizeFields from './components/ArtworkSizeFields';
+import ArtworkSizeFields, { ArtworkDimensionFields, type PhysicalDimensionUnit } from './components/ArtworkSizeFields';
 import { COLORS } from '@/constants/colors';
 import { goBackOr } from '@/services/navigation';
 import ProductImage from '@/components/ProductImage';
@@ -114,7 +114,10 @@ export default function ArtistPostScreen() {
   const [stockQuantity, setStockQuantity] = useState('1');
   const [editionSize, setEditionSize] = useState('');
   const [medium, setMedium] = useState('');
-  const [dimensions, setDimensions] = useState('');
+  const [height, setHeight] = useState('');
+  const [artworkWidth, setArtworkWidth] = useState('');
+  const [physicalUnit, setPhysicalUnit] = useState<PhysicalDimensionUnit>('cm');
+  const dimensionUnit = artType === 'Digital' ? 'px' : physicalUnit;
   const [suggestedTags, setSuggestedTags] = useState<string[]>([]);
   const [selectedAiTags, setSelectedAiTags] = useState<string[]>([]);
   const [customTags, setCustomTags] = useState<string[]>([]);
@@ -428,8 +431,15 @@ export default function ArtistPostScreen() {
       );
     }
 
-    if (!dimensions.trim() || (artType === 'Physical' && !medium.trim())) {
-      return showToast('Enter the dimensions and, for physical artwork, the medium used.', 'error');
+    const measurements = [height.trim(), artworkWidth.trim()].map(value => value.replace(',', '.'));
+    const measurementPattern = dimensionUnit === 'px' ? /^\d+$/ : /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+    if (!measurements.every(value => measurementPattern.test(value) && Number(value) > 0)) {
+      return showToast(dimensionUnit === 'px'
+        ? 'Enter a positive whole number for both height and width in pixels.'
+        : 'Enter a positive number for both height and width.', 'error');
+    }
+    if (artType === 'Physical' && !medium.trim()) {
+      return showToast('Enter the medium used for the physical artwork.', 'error');
     }
     if (saleType === "Direct Sell") {
       if (Number(hours) <= 0 || Number(hourlyRate) <= 0) {
@@ -491,7 +501,7 @@ export default function ArtistPostScreen() {
         stock_quantity: artType === 'Physical' ? physicalStock : 1,
         edition_size: artType === 'Physical' && physicalFormat === 'limited_edition' ? Number(editionSize) : null,
         medium: artType === 'Digital' ? 'Digital' : medium.trim(),
-        dimensions: dimensions.trim(),
+        dimensions: `${measurements.join(' × ')} ${dimensionUnit}`,
         auction_license_type: auctionLicenseType,
         auction_exclusivity: auctionExclusivity,
         auction_delivery_type: auctionDeliveryType,
@@ -613,7 +623,7 @@ export default function ArtistPostScreen() {
               <Text style={{ fontWeight: '800', color: '#6D4D45' }}>AI image screening{screening?.provider_name ? ` · ${screening.provider_name}` : ''}</Text>
               {screeningBusy ? <View style={{ flexDirection: 'row', gap: 8 }}><ActivityIndicator color="#B95353" /><Text>Checking uploaded images…</Text></View> : screeningError ? <><Text style={{ color: '#A74646' }}>{screeningError}</Text><Pressable accessibilityRole="button" onPress={() => setScreeningRetry(value => value + 1)} style={{ paddingVertical: 10 }}><Text style={{ color: '#A74646', fontWeight: '700' }}>Retry screening</Text></Pressable></> : screening && <>
                 <Text style={{ fontWeight: '700', color: '#6D4D45' }}>{screeningScoreLabel(screening)}</Text>
-                <Text>{screening.image_index === 0 ? 'Cover image' : `Additional image ${screening.image_index}`}. {screening.status === 'review_required' ? `An AI-generation or AI-editing score reaches the ${(screening.threshold * 100).toFixed(0)}% review threshold. You can submit for evidence review; it will remain unpublished until the flag is resolved.` : 'No AI flag triggered. You can continue with normal artwork review.'}</Text>
+                <Text>{screening.image_index === 0 ? 'Cover image' : `Additional image ${screening.image_index}`}. {screening.status === 'review_required' ? `An AI-generation or AI-editing score reaches the ${(screening.threshold * 100).toFixed(0)}% review threshold. You can submit for moderator review. Approved artwork will carry the AI generated label.` : 'No AI flag triggered. You can continue with normal artwork review.'}</Text>
                 <Text style={styles.helper}>Confidence is not the percentage of the artwork made by AI. A Real classification or low score does not certify human authorship.</Text>
               </>}
             </View>}
@@ -704,8 +714,9 @@ export default function ArtistPostScreen() {
                 </TouchableOpacity>
               ))}
             </View>
-            <ArtworkSizeFields digital={artType === 'Digital'} medium={medium} dimensions={dimensions}
-              onMediumChange={setMedium} onDimensionsChange={setDimensions} />
+            <ArtworkSizeFields digital={artType === 'Digital'} medium={medium} onMediumChange={setMedium}
+              dimensionFields={<ArtworkDimensionFields height={height} width={artworkWidth} unit={dimensionUnit}
+                onHeightChange={setHeight} onWidthChange={setArtworkWidth} onUnitChange={setPhysicalUnit} />} />
             <View style={styles.tagHeader}>
               <Text style={styles.label}>AI tag suggestions:</Text>
               {generatingTags && (

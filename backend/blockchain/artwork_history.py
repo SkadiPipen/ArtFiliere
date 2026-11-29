@@ -1,9 +1,9 @@
 """Read-only, staff-only artwork dossier; no blockchain writes or payment secrets."""
 import uuid
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from rest_framework.exceptions import NotFound
 from artworks.models import Artwork, ArtworkReviewLog, ArtworkSimilarityMatch
-from messaging.models import Agreement, RoyaltyPeriod, RoyaltyReceipt, RoyaltyFunding
+from messaging.models import Agreement, Message, RoyaltyPeriod, RoyaltyReceipt, RoyaltyFunding
 from wallets.models import PaymentSession, CancellationReturnRequest, IncidentReport, SupportTicket
 from fulfillment.models import DownloadFingerprint, DeliveryOrder
 from fulfillment.watermarks import copy_code
@@ -118,8 +118,15 @@ def dossier(artwork_id, page=1):
         'id': row.pk, 'title': row.title, 'status': row.status, 'recorded_at': row.created_at,
         'listing_id': row.pk, 'seller': person(row.artist), 'note': row.decline_reason})
     section('sales', payments.select_related('buyer', 'artist', 'agreement', 'sale_terms_snapshot').order_by('created_at', 'pk'), sale)
-    section('agreements', contracts.select_related('buyer', 'artist').order_by('created_at', 'pk'), lambda row: {
-        'id': row.pk, 'title': 'Agreement', 'status': row.status, 'recorded_at': row.created_at,
+    agreement_history = contracts.annotate(was_renegotiated=Exists(Message.objects.filter(
+        agreement__revision_of_id=OuterRef('pk'), message_type=Message.Type.AGREEMENT,
+        body='Sent back to renegotiate',
+    )))
+    section('agreements', agreement_history.select_related('buyer', 'artist').order_by('created_at', 'pk'), lambda row: {
+        'id': row.pk, 'title': 'Agreement',
+        'status': ('renegotiated' if row.was_renegotiated else 'edited')
+        if row.status == Agreement.Status.CANCELLED and row.closure_reason == 'superseded' else row.status,
+        'recorded_at': row.created_at,
         'buyer': person(row.buyer), 'seller': person(row.artist), 'listing_id': row.artwork_id,
         'license': agreement_terms(row), 'terms_source': 'agreement_record', 'verification_code': row.verification_code,
         'note': 'For a completed purchase, use its frozen sale terms. This agreement record may be a proposal, revision or cancellation.'})

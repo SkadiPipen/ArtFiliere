@@ -60,8 +60,8 @@ export default function ProposalCard({ contract, history = [contract], legacyHis
     <CopyrightProposalSummary transfer={contract.license_scope?.copyright_transfer} />
     {!contract.commission_id && !signing && agreed && contract.fully_signed && contract.buyer_uid === auth.currentUser?.uid && contract.checkout_status !== 'paid' && <View style={{ paddingHorizontal: 16, paddingBottom: 14 }}><AgreementCheckout id={contract.id} onChange={onChange} /></View>}
     {agreed && <View style={s.agreedActions}>
-      <TouchableOpacity accessibilityRole="button" onPress={() => setSigning(true)} style={s.secondaryButton}><FileText size={16} color="#A24F41" /><Text style={s.secondaryText}>Sign / preview agreement PDF</Text></TouchableOpacity>
-      <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={download} style={s.secondaryButton}><FileText size={16} color="#A24F41" /><Text style={s.secondaryText}>Download license agreement (PDF)</Text></TouchableOpacity>
+      <TouchableOpacity accessibilityRole="button" onPress={() => setSigning(true)} style={s.secondaryButton}><FileText size={16} color="#A24F41" /><Text style={s.secondaryText}>{contract.fully_signed ? 'Preview agreement' : 'Review and sign agreement'}</Text></TouchableOpacity>
+      {contract.fully_signed && <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={download} style={s.secondaryButton}><FileText size={16} color="#A24F41" /><Text style={s.secondaryText}>Download license agreement (PDF)</Text></TouchableOpacity>}
       {['royalty', 'hybrid'].includes(contract.compensation_type || '') && <TouchableOpacity accessibilityRole="button" onPress={() => router.push('/royalty-reports' as any)} style={s.secondaryButton}><Text style={s.secondaryText}>Royalty reports / Payments</Text></TouchableOpacity>}
     </View>}
     {expanded && <View style={s.details}>

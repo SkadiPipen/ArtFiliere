@@ -6,7 +6,7 @@ import SignaturePad, { Strokes } from './SignaturePad';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, View, TouchableOpacity, Platform, Image, StyleSheet } from 'react-native';
-import { Check, FileText, PenLine, ShieldCheck, Upload, X } from 'lucide-react-native';
+import { Check, FileText, Paperclip, PenLine, ShieldCheck, Upload, X } from 'lucide-react-native';
 import { downloadLicensePdf } from '@/services/purchases';
 import AgreementPaper from '@/module/messages/components/AgreementPaper';
 import { contractRequest } from './contracts';
@@ -31,11 +31,11 @@ export default function SigningModal({ id, onClose, onSigned }: { id: number; on
     contractRequest(`${id}/sign/`).then(result => {
       if (!active) return;
       setData(result);
-      setName(result[`${result.my_role}_signature`] || result.signing_name || '');
+      setName(result.signing_name || '');
     }).catch(e => { if (active) setError(e.message); });
     return () => { active = false; };
   }, [id]);
-  const signed = data && data[`${data.my_role}_signed_at`] && data[`${data.my_role}_signature_image`];
+  const signed = data && data[`${data.my_role}_signature_affixed`];
   useEffect(() => {
     if (!data || data.fully_signed || (!signed && data.can_sign !== false)) return;
     let active = true;
@@ -44,7 +44,7 @@ export default function SigningModal({ id, onClose, onSigned }: { id: number; on
     }, 5000);
     return () => { active = false; clearInterval(timer); };
   }, [id, !!signed, !!data?.fully_signed, data?.can_sign]);
-  const preview = async () => {
+  const download = async () => {
     setBusy(true); setError('');
     try { await downloadLicensePdf(id); }
     catch (e: any) { setError(e.message); }
@@ -61,7 +61,18 @@ export default function SigningModal({ id, onClose, onSigned }: { id: number; on
   };
   const sign = async () => {
     setBusy(true); setError('');
-    try { setData(await contractRequest(`${id}/sign/`, 'POST', { signature: name, consent, authority_confirmed: authority, ...(mode === 'draw' ? { signature_strokes: strokes } : { signature_image: signatureImage }), document_hash: data.document_hash })); await onSigned(); }
+    try {
+      const result = await contractRequest(`${id}/sign/`, 'POST', {
+        signature: name, consent, authority_confirmed: authority,
+        ...(mode === 'draw' ? { signature_strokes: strokes } : { signature_image: signatureImage }),
+        document_hash: data.document_hash,
+      });
+      setData(result);
+      setStrokes([]);
+      setSignatureImage('');
+      setName('');
+      await onSigned();
+    }
     catch (e: any) { setError(e.message); }
     finally { setBusy(false); }
   };
@@ -73,13 +84,17 @@ export default function SigningModal({ id, onClose, onSigned }: { id: number; on
       <View style={s.pageHeader}><View style={{ flex: 1, gap: 5 }}><Text style={s.eyebrow}>ARTFILIER AGREEMENT</Text><Text accessibilityRole="header" style={s.pageTitle}>Review & sign</Text><Text style={s.description}>Review the terms, add your signature, then confirm your agreement.</Text></View><TouchableOpacity accessibilityRole="button" accessibilityLabel="Close agreement" onPress={onClose} style={s.close}><X size={22} color="#775D53" /></TouchableOpacity></View>
       {!!error && <Text style={{ color: '#b00020' }}>{error}</Text>}
       {!data ? <Skeleton layout="form" /> : <>
-        <View style={s.section}><View style={s.sectionHeading}><FileText size={21} color="#B55D4C" /><View style={s.headingText}><Text style={s.eyebrow}>01 / REVIEW</Text><Text accessibilityRole="header" style={s.sectionTitle}>Agreement details</Text></View></View><AgreementPaper document={data.document} /><TouchableOpacity accessibilityRole="button" disabled={busy} onPress={preview} style={s.outlineButton}><FileText size={17} color="#A24F41" /><Text style={s.buttonText}>Download license agreement (PDF)</Text></TouchableOpacity></View>
+        <View style={s.section}><View style={s.sectionHeading}><FileText size={21} color="#B55D4C" /><View style={s.headingText}><Text style={s.eyebrow}>01 / REVIEW</Text><Text accessibilityRole="header" style={s.sectionTitle}>Agreement details</Text></View></View><AgreementPaper document={data.document} />{data.license_download_available && <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={download} style={s.outlineButton}><FileText size={17} color="#A24F41" /><Text style={s.buttonText}>Download license agreement (PDF)</Text></TouchableOpacity>}</View>
         <View style={s.section}><View style={s.sectionHeading}><ShieldCheck size={21} color="#B55D4C" /><Text accessibilityRole="header" style={s.sectionTitle}>Signing status</Text></View>
         {!!data.artist_presigned_document && <Text>The artist signed the fixed auction terms on {new Date(data.artist_signed_at).toLocaleString()}. Your signature confirms those terms and the completed winner details shown above.</Text>}
-        <Text>Artist: {data.artist_signature || 'Awaiting signature'}</Text>
-        <Text>Buyer: {data.buyer_signature || 'Awaiting signature'}</Text>
+        {([{ role: 'artist', label: 'Artist' }, { role: 'buyer', label: 'Buyer' }] as const).map(({ role, label }) => {
+          const affixed = data[`${role}_signature_affixed`];
+          return <View key={role} style={s.sectionHeading}>
+            {affixed && <Paperclip size={16} color="#B55D4C" />}
+            <Text>{label} {affixed ? 'signature affixed' : 'awaiting signature'}</Text>
+          </View>;
+        })}
         {data.fully_signed && <Text selectable style={{ color: '#5D8A63', fontWeight: '800' }}>Verification code: {data.verification_code}</Text>}
-        {['artist', 'buyer'].map(role => data[`${role}_signature_image`] ? <View key={role}><Text>{role} signature</Text><Image source={{ uri: data[`${role}_signature_image`] }} style={{ width: 240, height: 80 }} resizeMode="contain" /></View> : null)}
 
         </View>
         <View onLayout={event => { signingPosition.current = event.nativeEvent.layout.y; }} />

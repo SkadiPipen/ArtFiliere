@@ -196,6 +196,9 @@ class ContractFlowTests(TestCase):
         self.assertEqual(self.call(AgreementSigningView, self.buyer, agreement_id=pk).status_code, 409)
         self.call(ContractDecisionView, self.artist, "patch", {"action": "accept"}, agreement_id=pk)
         data = self.call(AgreementSigningView, self.buyer, agreement_id=pk).data
+        self.assertIn('document', data)
+        self.assertFalse(data['license_download_available'])
+        self.assertEqual(self.call(AgreementSigningView, self.buyer, agreement_id=pk, pdf=True).status_code, 409)
         self.assertEqual(self.call(AgreementSigningView, self.stranger, agreement_id=pk).status_code, 404)
         self.assertEqual(self.call(AgreementSigningView, self.buyer, "post", {"signature": "Buyer", "consent": True, "document_hash": "stale"}, agreement_id=pk).status_code, 409)
         self.assertFalse(data['can_sign'])
@@ -205,11 +208,24 @@ class ContractFlowTests(TestCase):
             for user in (self.artist, self.buyer):
                 response = self.call(AgreementSigningView, user, "post", {"signature": user.username, "signature_strokes": [[[0.1, 0.2], [0.3, 0.7], [0.6, 0.3]]], "consent": True, "document_hash": data["document_hash"]}, agreement_id=pk)
                 self.assertEqual(response.status_code, 200)
+                if user == self.artist:
+                    for participant in (self.artist, self.buyer):
+                        preview = self.call(AgreementSigningView, participant, agreement_id=pk).data
+                        self.assertTrue(preview['artist_signature_affixed'])
+                        self.assertFalse(preview['buyer_signature_affixed'])
+                        self.assertFalse(preview['license_download_available'])
+                        self.assertNotIn('artist_signature_image', preview)
+                        self.assertNotIn('artist_signature', preview)
+                        self.assertEqual(self.call(AgreementSigningView, participant, agreement_id=pk, pdf=True).status_code, 409)
             gateway.assert_not_called()
         self.assertFalse(PaymentSession.objects.filter(agreement_id=pk).exists())
         self.assertTrue(response.data["fully_signed"])
+        self.assertTrue(response.data['license_download_available'])
+        self.assertNotIn('artist_signature_image', response.data)
+        self.assertNotIn('buyer_signature_image', response.data)
         pdf = self.call(AgreementSigningView, self.buyer, agreement_id=pk, pdf=True)
         self.assertTrue(pdf.content.startswith(b"%PDF"))
+        self.assertTrue(pdf['Content-Disposition'].startswith('attachment;'))
 
     def test_license_permissions_survive_counteroffer_and_require_artist_authority(self):
         from messaging.signing import AgreementSigningView
