@@ -14,6 +14,7 @@ export interface ArtItem {
   artistId?: string;
   artistName?: string;
   is_sold?: boolean;
+  ai_generated?: boolean;
   description?: string;
   sale_type?: string;
   end_time?: string | null;

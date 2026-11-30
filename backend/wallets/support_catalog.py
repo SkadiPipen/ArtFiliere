@@ -5,7 +5,7 @@ def concern(key, label, category, reference='payment', artist_only=False):
 
 CONCERNS = [
     concern('verification', 'Follow up art posting verification', 'Artist Support', 'own_artwork', True),
-    concern('rejected_artwork', 'Appeal an artwork rejection', 'Artist Support', 'own_artwork', True),
+    concern('rejected_artwork', 'Appeal an artwork decision', 'Artist Support', 'own_artwork', True),
     concern('plagiarism', 'Report plagiarism', 'Artist Support', 'artwork'),
     concern('payout', 'Follow up artist payout', 'Artist Support', 'payment', True),
     concern('artist_commission', 'Commission dispute', 'Artist Support', 'commission', True),

@@ -2,7 +2,7 @@ import { Text } from '@/components/Typography';
 import { marketplaceHeading } from '@/constants/marketplaceTypography';
 import { matchesArtworkCategory, artworkCategoryIds, categoryLabel } from '@/services/artworkCategories';
 
-import { Watermark } from '@/module/artwork/components/Watermark';
+import ProductImage from '@/components/ProductImage';
 import ArtworkBorder from '@/components/ArtworkBorder';
 import { ArtItem, FOR_YOU_DATA } from '@/module/home/types';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -70,7 +70,7 @@ function ArtCardItem({
     >
       {/* Image with Watermark and Hover Description Overlay */}
       <View style={styles.imageWrapper}>
-        <Watermark uri={item.image} height={imageHeight} />
+        <ProductImage source={{ uri: item.image }} style={{ width: '100%', height: imageHeight }} aiGenerated={item.ai_generated} />
 
         {isSold && (
           <View style={styles.soldOverlay}>

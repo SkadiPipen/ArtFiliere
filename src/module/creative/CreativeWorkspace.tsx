@@ -64,7 +64,7 @@ export default function CreativeWorkspace() {
           {section === 'overview' && <>
             <View style={s.quickRow}>
               {quick('artworks', 'Artwork Reviews', 'Review pending submissions and reconsider declined artwork.', Brush)}
-              {quick('queues', 'Concern Queues', 'Handle plagiarism reports, attribution disputes, and artwork-rejection appeals.', Inbox)}
+              {quick('queues', 'Concern Queues', 'Handle plagiarism reports, attribution disputes, and artwork appeals.', Inbox)}
             </View>
             <View style={s.notice}><Info size={20} color="#A84B46" /><Text style={[s.muted, { flex: 1 }]}>Accept a concern from the queue to handle it, then continue your assigned cases from the same workspace. Review ownership evidence and similarity matches before recording an artwork decision.</Text></View>
             <View style={s.quickRow}>{quick('records', 'Artist Records', 'Review artist registration and BIR document updates.', UserCog)}</View>

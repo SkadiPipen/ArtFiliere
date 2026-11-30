@@ -20,6 +20,7 @@ from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4
 from authentication.views import AuthenticatedAPIView
 from authentication.permissions import IsAuthenticatedUser
+from artworks.models import Artwork
 from .models import Agreement
 from blockchain.proofs import record_agreement_proof
 from .compensation import compensation_summary
@@ -84,6 +85,15 @@ def document_text(item):
     return "\n\n".join(sections)
 
 
+def signature_affixed(item, role):
+    return bool(getattr(item, f'{role}_signed_at') and getattr(item, f'{role}_signature_image'))
+
+
+def license_download_available(item):
+    return bool(item.status == Agreement.Status.ACCEPTED and item.artist_accepted_at and item.buyer_accepted_at
+                and signature_affixed(item, 'artist') and signature_affixed(item, 'buyer'))
+
+
 def signing_data(item, user):
     text = item.document_snapshot or document_text(item)
     middle = (user.middle_name or '').strip()
@@ -97,8 +107,9 @@ def signing_data(item, user):
             "artist_presigned_hash": hashlib.sha256(item.artist_presigned_document.encode()).hexdigest() if item.artist_presigned_document else '',
             "verification_code": item.verification_code,
             "signing_name": signing_name,
-            "artist_signature_image": item.artist_signature_image, "buyer_signature_image": item.buyer_signature_image,
-            "artist_signature": item.artist_signature, "buyer_signature": item.buyer_signature,
+            "artist_signature_affixed": signature_affixed(item, 'artist'),
+            "buyer_signature_affixed": signature_affixed(item, 'buyer'),
+            "license_download_available": license_download_available(item),
             "artist_signed_at": item.artist_signed_at, "buyer_signed_at": item.buyer_signed_at,
             "authority_required": bool(item.license_scope),
             "checkout_status": checkout_status(item),
@@ -201,8 +212,10 @@ class AgreementSigningView(AuthenticatedAPIView):
         if item.status != Agreement.Status.ACCEPTED:
             return Response({"error": "Both parties must agree before signing."}, status=409)
         if pdf:
+            if not license_download_available(item):
+                return Response({"error": "Both parties must confirm and sign before downloading the agreement."}, status=409)
             response = HttpResponse(render_pdf(item), content_type='application/pdf')
-            response['Content-Disposition'] = f'inline; filename="agreement-{item.id}.pdf"'
+            response['Content-Disposition'] = f'attachment; filename="agreement-{item.id}.pdf"'
             response['Cache-Control'] = 'private, no-store'
             return response
         return Response(signing_data(item, user))
@@ -210,7 +223,9 @@ class AgreementSigningView(AuthenticatedAPIView):
     @transaction.atomic
     def post(self, request, agreement_id):
         user = self.get_request_user(request)
-        item = Agreement.objects.select_for_update().filter(pk=agreement_id).filter(Q(buyer=user) | Q(artist=user)).first()
+        agreements = Agreement.objects.filter(pk=agreement_id).filter(Q(buyer=user) | Q(artist=user))
+        artwork = Artwork.objects.select_for_update().filter(pk__in=agreements.values('artwork_id')).first()
+        item = agreements.select_for_update().first()
         if not item:
             return Response({"error": "Agreement not found."}, status=404)
         if item.status != Agreement.Status.ACCEPTED or not item.buyer_accepted_at or not item.artist_accepted_at:
@@ -226,6 +241,8 @@ class AgreementSigningView(AuthenticatedAPIView):
         role = data['my_role']
         if getattr(item, role + '_signed_at') and getattr(item, role + '_signature_image'):
             return Response(data)
+        if artwork and artwork.status == Artwork.Status.REMOVED:
+            return Response({'error': 'This post was taken down and is no longer available for new signatures.'}, status=409)
         if role == 'buyer' and not (item.artist_signed_at and item.artist_signature_image):
             return Response({'error': 'The artist must sign this agreement before the buyer can sign.'}, status=409)
         try:

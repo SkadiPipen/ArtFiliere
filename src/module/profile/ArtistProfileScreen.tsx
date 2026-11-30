@@ -346,6 +346,7 @@ export default function ArtistProfileScreen() {
                     >
                       {!!getImageUri(item) && <ProductImage
                         source={{ uri: getImageUri(item) }}
+                        aiGenerated={item.ai_generated}
                         style={s.image}
                         resizeMode="cover"
                       />}

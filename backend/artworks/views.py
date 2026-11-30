@@ -6,7 +6,7 @@ from rest_framework import status
 from rest_framework.permissions import AllowAny
 
 from authentication.views import AuthenticatedAPIView
-from authentication.permissions import IsArtist, IsCreativeModerator
+from authentication.permissions import IsArtist, IsCreativeModerator, IsPlatformAdmin
 from users.models import User
 from .models import Artwork, ArtworkReviewLog, ArtworkSimilarityMatch
 from .serializers import ArtworkSerializer
@@ -34,6 +34,129 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.conf import settings
 from .ai_detector import DetectorUnavailable, ScreeningPending, screen_upload, screening_configuration
+
+
+def remove_listing(artwork):
+    if artwork.payment_sessions.filter(status='pending').exists():
+        return 'Wait for the open checkout to finish before taking down this post.'
+    auctions = list(artwork.auction_listings.select_for_update().exclude(status__in=['CANCELLED', 'SETTLED']))
+    if any(auction.status in ('PAYMENT_PENDING', 'BACKUP_OFFER') or auction.bids.exists() for auction in auctions):
+        return 'An auction with bids or a pending winner must finish before this post can be taken down.'
+    artwork.auction_listings.filter(pk__in=[auction.pk for auction in auctions]).update(status='CANCELLED')
+    artwork.status = Artwork.Status.REMOVED
+    artwork.save(update_fields=['status', 'updated_at'])
+    return None
+
+
+class ArtworkTakedownView(AuthenticatedAPIView):
+    permission_classes = [IsCreativeModerator | IsPlatformAdmin]
+
+    @transaction.atomic
+    def post(self, request, artwork_id):
+        from messaging.models import Agreement
+        from notifications.models import UserNotification
+
+        actor = self.get_request_user(request)
+        if getattr(actor, 'view_only', False):
+            return Response({'error': 'Your account has view-only access.'}, status=403)
+        artwork = Artwork.objects.select_for_update().filter(pk=artwork_id).first()
+        if not artwork:
+            return Response({'error': 'Artwork not found.'}, status=404)
+        if artwork.status == Artwork.Status.REMOVED:
+            return Response({'status': artwork.status})
+        if artwork.status != Artwork.Status.APPROVED:
+            return Response({'error': 'Only approved posts can be taken down.'}, status=409)
+        reason = request.data.get('reason')
+        if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500:
+            return Response({'error': 'Enter a takedown reason of 1 to 500 characters.'}, status=400)
+        reason = reason.strip()
+        error = remove_listing(artwork)
+        if error:
+            return Response({'error': error}, status=409)
+
+        ArtworkReviewLog.objects.create(artwork=artwork, actor=actor, action='takedown',
+                                        previous_status=Artwork.Status.APPROVED, new_status=artwork.status, reason=reason)
+        recipients = {artwork.artist_id: None}
+        agreements = Agreement.objects.filter(artwork=artwork, status=Agreement.Status.ACCEPTED,
+                                               artist_signed_at__isnull=False, buyer_signed_at__isnull=False)
+        for agreement_id, buyer_id, artist_id in agreements.order_by('-pk').values_list('pk', 'buyer_id', 'artist_id'):
+            recipients.setdefault(buyer_id, agreement_id)
+            recipients.setdefault(artist_id, agreement_id)
+        if artwork.art_type == 'digital':
+            for buyer_id, artist_id, agreement_id in artwork.payment_sessions.filter(status='paid').values_list(
+                'buyer_id', 'artist_id', 'agreement_id'
+            ):
+                recipients.setdefault(buyer_id, agreement_id)
+                recipients.setdefault(artist_id, agreement_id)
+        UserNotification.objects.bulk_create([
+            UserNotification(user_id=user_id, artwork=artwork, agreement_id=agreement_id,
+                             title='Artwork post taken down',
+                             message=f'“{artwork.title}” was removed from public listings. Reason: {reason}\n\nExisting licenses and purchases remain accessible from your account.')
+            for user_id, agreement_id in recipients.items()
+        ])
+        return Response({'status': artwork.status})
+
+
+def resolve_artwork_appeals(artwork, actor, message):
+    from wallets.models import SupportTicket, SupportReply
+
+    appeals = SupportTicket.objects.select_for_update().filter(
+        artwork=artwork, requester_id=artwork.artist_id, concern='rejected_artwork',
+    ).exclude(status__in=[SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED])
+    for appeal in appeals:
+        SupportReply.objects.create(ticket=appeal, sender=actor, message=message)
+        appeal.status = SupportTicket.Status.RESOLVED
+        appeal.save(update_fields=['status', 'updated_at'])
+
+
+class ArtworkRepostView(AuthenticatedAPIView):
+    permission_classes = [IsCreativeModerator | IsPlatformAdmin]
+
+    @transaction.atomic
+    def post(self, request, artwork_id):
+        from notifications.models import UserNotification
+
+        actor = self.get_request_user(request)
+        if getattr(actor, 'view_only', False):
+            return Response({'error': 'Your account has view-only access.'}, status=403)
+        artwork = Artwork.objects.select_for_update().filter(pk=artwork_id).first()
+        if not artwork:
+            return Response({'error': 'Artwork not found.'}, status=404)
+        if artwork.status == Artwork.Status.APPROVED:
+            return Response({'status': artwork.status})
+        if artwork.status != Artwork.Status.REMOVED:
+            return Response({'error': 'Only posts that were taken down can be reposted.'}, status=409)
+
+        last_decision = artwork.review_logs.filter(
+            action__in=['approved', 'declined', 'takedown', 'repost']
+        ).order_by('-created_at', '-pk').first()
+        previously_approved = last_decision and (
+            last_decision.previous_status == Artwork.Status.APPROVED if last_decision.action == 'takedown'
+            else last_decision.new_status == Artwork.Status.APPROVED
+        )
+        if not previously_approved or artwork.automated_block_reason:
+            return Response({'error': 'Reposting requires a previously approved post with no automatic block.'}, status=409)
+
+        if artwork.sale_type != Artwork.PORTFOLIO_ONLY and any(
+            'AUCTION' in (value or '').upper() for value in (artwork.sale_type, artwork.category)
+        ):
+            auctions = list(artwork.auction_listings.select_for_update().filter(status='CANCELLED'))
+            if not artwork.auction_listings.filter(status='SETTLED').exists():
+                now = timezone.now()
+                if len(auctions) != 1 or auctions[0].end_time <= now or auctions[0].bids.exists():
+                    return Response({'error': 'This auction cannot be reopened. Submit a new auction for review.'}, status=409)
+                auction = auctions[0]
+                auction.status = 'SCHEDULED' if auction.start_time > now else 'ACTIVE'
+                auction.save(update_fields=['status'])
+
+        artwork.status = Artwork.Status.APPROVED
+        artwork.save(update_fields=['status', 'updated_at'])
+        ArtworkReviewLog.objects.create(artwork=artwork, actor=actor, action='repost',
+                                        previous_status=Artwork.Status.REMOVED, new_status=artwork.status)
+        UserNotification.objects.create(user_id=artwork.artist_id, artwork=artwork, title='Artwork post restored',
+                                        message=f'Your post “{artwork.title}” has been restored.')
+        resolve_artwork_appeals(artwork, actor, 'Your appeal was accepted. Your artwork post has been restored.')
+        return Response({'status': artwork.status})
 
 
 class ArtworkView(AuthenticatedAPIView):
@@ -85,14 +208,14 @@ class ArtworkView(AuthenticatedAPIView):
         artwork = Artwork.objects.select_for_update().filter(pk=artwork_id, artist=user).first()
         if not artwork:
             return Response({'error': 'Artwork not found.'}, status=404)
-        if artwork.payment_sessions.filter(status='pending').exists():
-            return Response({'error': 'Wait for the open checkout to finish before taking down this post.'}, status=409)
-        auctions = list(artwork.auction_listings.select_for_update().exclude(status__in=['CANCELLED', 'SETTLED']))
-        if any(auction.status in ('PAYMENT_PENDING', 'BACKUP_OFFER') or auction.bids.exists() for auction in auctions):
-            return Response({'error': 'An auction with bids or a pending winner must finish before this post can be taken down.'}, status=409)
-        artwork.auction_listings.filter(pk__in=[auction.pk for auction in auctions]).update(status='CANCELLED')
-        artwork.status = Artwork.Status.REMOVED
-        artwork.save(update_fields=['status', 'updated_at'])
+        if artwork.status == Artwork.Status.REMOVED:
+            return Response(status=204)
+        previous_status = artwork.status
+        error = remove_listing(artwork)
+        if error:
+            return Response({'error': error}, status=409)
+        ArtworkReviewLog.objects.create(artwork=artwork, actor=user, action='takedown',
+                                        previous_status=previous_status, new_status=artwork.status)
         return Response(status=204)
 
     def patch(self, request, artwork_id=None):
@@ -430,7 +553,7 @@ class ArtworkView(AuthenticatedAPIView):
         if artwork.automated_block_reason:
             payload['message'] = artwork.decline_reason
         elif ai_screening['status'] == 'review_required':
-            payload['message'] = 'Potentially AI-generated imagery detected. Your submission is held for moderator review and is not published.'
+            payload['message'] = 'Your submission was flagged for moderator review. If approved, it will be published with the AI generated label.'
         elif artwork.similarity_matches.filter(review_status=ArtworkSimilarityMatch.ReviewStatus.PENDING).exists():
             payload["similarity_review_required"] = True
             payload["message"] = "Your artwork was submitted and is awaiting similarity review before it can be approved."
@@ -538,12 +661,11 @@ class ArtworkReviewView(AuthenticatedAPIView):
             )
 
         if artwork.status == Artwork.Status.REMOVED:
-            return Response({'error': 'This post was taken down by the artist.'}, status=409)
-        if artwork.automated_block_reason and artwork.automated_block_reason != 'high_similarity':
+            return Response({'error': 'This post was taken down.'}, status=409)
+        legacy_ai_block = artwork.automated_block_reason == 'high_ai_score'
+        legacy_similarity_block = artwork.automated_block_reason == 'high_similarity'
+        if artwork.automated_block_reason and not (legacy_ai_block or legacy_similarity_block):
             return Response({'error': 'Automatically blocked submissions are read-only evidence and cannot be approved or changed.'}, status=409)
-        screening = artwork.ai_screening
-        if review_status == Artwork.Status.APPROVED and screening.get('status') == 'review_required' and screening.get('review_status') != 'cleared':
-            return Response({'error': 'Review the AI flag and record supporting evidence before approving this artwork.'}, status=409)
 
         # Similarity is automatic evidence, not an authorship verdict. The final
         # moderator decision replaces the old per-match copy classification.
@@ -551,19 +673,26 @@ class ArtworkReviewView(AuthenticatedAPIView):
         if review_status == Artwork.Status.APPROVED and artwork.similarity_matches.exists() and len(review_note) < 20:
             return Response({'error': 'Explain the ownership or permission evidence reviewed before approving this similarity match (at least 20 characters).'}, status=400)
 
-        legacy_similarity_block = artwork.automated_block_reason == 'high_similarity'
-        if legacy_similarity_block and review_status == Artwork.Status.APPROVED and artwork.end_time and artwork.end_time <= timezone.now() and ('AUCTION' in str(artwork.sale_type).upper() or 'AUCTION' in str(artwork.category).upper()):
+        legacy_block = legacy_similarity_block or legacy_ai_block
+        if legacy_block and review_status == Artwork.Status.APPROVED and artwork.end_time and artwork.end_time <= timezone.now() and ('AUCTION' in str(artwork.sale_type).upper() or 'AUCTION' in str(artwork.category).upper()):
             return Response({'error': 'This previously blocked auction has expired. The artist must submit an updated auction schedule before approval.'}, status=409)
 
         previous_status = artwork.status
         # Similarity auto-declines can be reconsidered with documented evidence.
         if legacy_similarity_block:
             artwork.automated_block_reason = ''
+        if review_status == Artwork.Status.APPROVED:
+            screening = artwork.ai_screening or {}
+            if legacy_ai_block:
+                artwork.automated_block_reason = ''
+                artwork.ai_screening = screening = {**screening, 'status': 'review_required'}
+            if screening.get('status') == 'review_required' and screening.get('review_status') != 'cleared':
+                artwork.ai_screening = {**screening, 'review_status': 'approved_with_label'}
         artwork.status = review_status
         artwork.decline_reason = (
             reason if review_status == Artwork.Status.DECLINED else ""
         )
-        artwork.save(update_fields=["status", "decline_reason", "automated_block_reason", "updated_at"])
+        artwork.save(update_fields=["status", "decline_reason", "automated_block_reason", "ai_screening", "updated_at"])
 
         # Blockchain is proof of the approved artwork only. A node failure must
         # never undo a valid moderation decision; it is recorded for retry.
@@ -634,9 +763,8 @@ class ArtworkReviewView(AuthenticatedAPIView):
                         "is_physical": is_physical,
                     },
                 )
-                # The former high-similarity policy cancelled its unpublished
-                # auction request. Reconsideration must restore that request too.
-                if not created and (auction.status == "PENDING_APPROVAL" or (legacy_similarity_block and auction.status == "CANCELLED")):
+                # Restore eligible unpublished auction requests from older moderation holds.
+                if not created and (auction.status == "PENDING_APPROVAL" or (legacy_block and auction.status == "CANCELLED" and not auction.bids.exists())):
                     auction.status = initial_status
                     auction.start_time = start_time
                     auction.end_time = end_time
@@ -667,18 +795,8 @@ class ArtworkReviewView(AuthenticatedAPIView):
         )
 
         if previous_status == Artwork.Status.DECLINED:
-            from wallets.models import SupportTicket, SupportReply
-
-            appeals = SupportTicket.objects.select_for_update().filter(
-                artwork=artwork, requester=artwork.artist, concern="rejected_artwork",
-            ).exclude(status__in=[SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED])
-            for appeal in appeals:
-                SupportReply.objects.create(
-                    ticket=appeal, sender=moderator,
-                    message=("Your appeal was accepted. " if review_status == Artwork.Status.APPROVED else "Your appeal was declined. ") + message,
-                )
-                appeal.status = SupportTicket.Status.RESOLVED
-                appeal.save(update_fields=["status", "updated_at"])
+            outcome = "Your appeal was accepted. " if review_status == Artwork.Status.APPROVED else "Your appeal was declined. "
+            resolve_artwork_appeals(artwork, moderator, outcome + message)
 
         response_data = ArtworkSerializer(artwork, context={"include_similarity": True}).data
         if blockchain_result is not None:

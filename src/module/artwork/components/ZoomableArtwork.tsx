@@ -89,7 +89,7 @@ export default function ZoomableArtwork({ uri, height, interactive = false, hove
       <Pressable onPress={onOpen} disabled={!onOpen} accessibilityRole={onOpen ? 'button' : undefined}
         accessibilityLabel={onOpen ? 'Open artwork for a closer look' : 'Artwork preview'} style={styles.fill}>
         <View pointerEvents="none" style={[styles.fill, { transform: [{ translateX: zoom.x }, { translateY: zoom.y }, { scale: zoom.scale }] }]}>
-          <ProductImage source={{ uri }} resizeMode="contain" style={styles.fill} />
+          <ProductImage source={{ uri }} resizeMode="contain" style={styles.fill} showWatermark={interactive || !hovering} />
         </View>
       </Pressable>
     </View>

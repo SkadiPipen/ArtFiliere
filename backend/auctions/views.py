@@ -160,6 +160,7 @@ class AuctionDashboardView(APIView):
                 "is_physical": bool(a.is_physical or "PHYSICAL" in str(getattr(a.artwork, 'art_type', '')).upper()),
                 "image_data": get_artwork_image(a.artwork),
                 "image_url": get_artwork_image(a.artwork),
+                "ai_generated": bool(a.artwork and a.artwork.is_ai_generated),
                 "start_time": a.start_time.isoformat(),
                 "end_time": end_iso,
                 "status": a.status,

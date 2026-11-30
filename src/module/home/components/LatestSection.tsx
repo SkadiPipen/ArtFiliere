@@ -38,7 +38,7 @@ export default function LatestSection({
               style={styles.artCard}
               onPress={() => onSelect(item, item.type)}
             >
-              <ProductImage source={{ uri: item.image }} style={styles.cardImg} />
+              <ProductImage source={{ uri: item.image }} style={styles.cardImg} aiGenerated={item.ai_generated} />
               <View style={styles.cardInfo}>
                 <Text style={styles.cardName}>{item.artist}</Text>
                 <Text style={styles.cardPrice}>₱ {item.price}</Text>

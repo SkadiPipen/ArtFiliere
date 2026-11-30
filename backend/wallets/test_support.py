@@ -221,6 +221,30 @@ class SupportTests(TestCase):
         self.art.status = 'approved'; self.art.save()
         self.assertEqual(self.call(self.artist, data={'concern': 'rejected_artwork'}, action='references').data['results'], [])
 
+    def test_takedown_appeal_resolves_when_artwork_is_reposted(self):
+        from artworks.views import ArtworkRepostView, ArtworkTakedownView
+
+        reason = 'The listing needs proof of permission.'
+        with patch('authentication.views.AuthenticatedAPIView.get_request_user', return_value=self.admin):
+            response = ArtworkTakedownView.as_view()(
+                self.factory.post('/', {'reason': reason}, format='json'), artwork_id=self.art.pk)
+        self.assertEqual(response.status_code, 200)
+
+        data = {'concern': 'rejected_artwork', 'reference_id': self.art.pk}
+        rows = self.call(self.artist, data=data, action='references').data['results']
+        self.assertEqual(rows[0]['takedown_reason'], reason)
+        response = self.report(self.artist, **data)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.report(self.artist, **data).status_code, 409)
+        self.assertEqual(self.call(self.other, ticket_id=response.data['id']).status_code, 404)
+
+        with patch('authentication.views.AuthenticatedAPIView.get_request_user', return_value=self.admin):
+            restored = ArtworkRepostView.as_view()(self.factory.post('/'), artwork_id=self.art.pk)
+        self.assertEqual(restored.status_code, 200)
+        ticket = self.call(self.artist, ticket_id=response.data['id']).data
+        self.assertEqual(ticket['status'], 'resolved')
+        self.assertIn('Your artwork post has been restored.', ticket['replies'][-1]['message'])
+
     def review_appealed_artwork(self, user, **values):
         from artworks.views import ArtworkReviewView
         request = self.factory.patch('/', values, format='json')

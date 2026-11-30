@@ -386,6 +386,8 @@ export default function CartScreen() {
           <FlatList
             data={filteredItems}
             keyExtractor={(item) => item.id}
+            style={styles.cartList}
+            showsVerticalScrollIndicator
             contentContainerStyle={styles.listContainer}
             renderItem={({ item, index }) => {
               const showArtistHeader =
@@ -454,6 +456,7 @@ const styles = StyleSheet.create({
   },
   appBarTitle: { fontSize: 22, fontWeight: 'bold', color: '#C15656' },
   centerContainer: { flex: 1, width: '100%', maxWidth: 1280, alignSelf: 'center', position: 'relative' },
+  cartList: { flex: 1, minHeight: 0 },
   listContainer: { paddingHorizontal: 20, paddingBottom: 200 },
   emptyContainer: { flex: 1, paddingHorizontal: 20, paddingTop: 4, paddingBottom: 140 },
   emptyCard: { minHeight: 220, padding: 32, gap: 16, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#E2D6CD', backgroundColor: '#FFFFFF', borderRadius: 14 },

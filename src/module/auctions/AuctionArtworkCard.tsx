@@ -12,6 +12,7 @@ type AuctionCardItem = {
   description?: string;
   is_physical?: boolean;
   current_bid?: number | string;
+  ai_generated?: boolean;
 };
 
 export default function AuctionArtworkCard({ item, image, countdown, ended = false, compact = false, style, onPress }: {
@@ -32,7 +33,7 @@ export default function AuctionArtworkCard({ item, image, countdown, ended = fal
     onPress={onPress} onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     style={[s.card, style, preview && s.hovered]}>
     <View style={s.imageWrapper}>
-      <ProductImage source={image} style={{ width: '100%', height: imageHeight }} resizeMode="cover" />
+      <ProductImage source={image} style={{ width: '100%', height: imageHeight }} resizeMode="cover" aiGenerated={item.ai_generated} aiBadgeTop={compact ? undefined : 36} />
       {!compact && <View style={[s.timer, ended && s.timerEnded]}>
         <Ionicons name="time-outline" size={12} color={ended ? '#B74F50' : '#4A403B'} />
         <Text style={[s.timerText, ended && { color: '#B74F50' }]}>{ended ? 'Ended' : countdown}</Text>

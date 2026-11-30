@@ -539,6 +539,9 @@ export default function CommissionDetailScreen() {
                             <Text style={styles.overviewText}>{data.is_artist ? 'Artist payout' : 'Stage amount'}: PHP {m.amount}</Text>
                             <Text style={styles.overviewText}>Work: {data.is_artist ? buyerLabels.work.replace('Awaiting artist submission', 'Ready for your submission').replace('Waiting for artist’s revised submission', 'Revision requested · awaiting your submission') : buyerLabels.work}</Text>
                             <Text style={styles.overviewText}>Payment: {buyerLabels.payout}</Text>
+                            {data.is_artist && ['PROCESSING', 'RETRY_PENDING'].includes(m.payout_status) && (
+                              <Text style={styles.helperText}>It can take up to 15 minutes to process the payout.</Text>
+                            )}
                             <Text style={styles.overviewText}>Revision: {buyerLabels.revision}</Text>
                             {data.is_artist && !!m.payout_error && <Text style={styles.revisionNotice}>{m.payout_error}</Text>}
                             {!!m.review_due_at && (

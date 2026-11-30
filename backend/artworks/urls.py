@@ -2,7 +2,7 @@ from django.urls import path
 from .featured import FeaturedArtworkView
 
 from .views import ArtworkView, ArtworkTagSuggestionView, ArtworkReviewView, ArtworkReviewsView, ArtworkSimilarityReviewView, AuctionAgreementDefaultsView, AuctionAgreementPreviewView
-from .views import ArtworkImageScreenView, ArtworkAIReviewView
+from .views import ArtworkImageScreenView, ArtworkAIReviewView, ArtworkRepostView, ArtworkTakedownView
 
 urlpatterns = [
     path('artworks/featured/', FeaturedArtworkView.as_view(), name='featured_artworks'),
@@ -15,5 +15,7 @@ urlpatterns = [
     path('artworks/auction-agreement-defaults/', AuctionAgreementDefaultsView.as_view(), name='auction_agreement_defaults'),
     path('artworks/auction-agreement-preview/', AuctionAgreementPreviewView.as_view()),
     path('artworks/<int:artwork_id>/review/', ArtworkReviewView.as_view(), name='review_artwork'),
+    path('artworks/<int:artwork_id>/takedown/', ArtworkTakedownView.as_view(), name='artwork_takedown'),
+    path('artworks/<int:artwork_id>/repost/', ArtworkRepostView.as_view(), name='artwork_repost'),
     path('artwork-similarity/<int:match_id>/review/', ArtworkSimilarityReviewView.as_view(), name='review_artwork_similarity'),
 ]

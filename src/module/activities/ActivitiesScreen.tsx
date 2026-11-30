@@ -19,8 +19,9 @@ type Artwork = {
   category: string;
   price: string;
   image_data: string;
-  status: "pending" | "approved" | "declined";
+  status: "pending" | "approved" | "declined" | "removed";
   decline_reason: string;
+  takedown_reason?: string;
   automated_block_reason?: string;
   created_at: string;
 };
@@ -44,6 +45,10 @@ const STATUS_COPY = {
   declined: {
     label: "Needs changes",
     detail: "Review the moderator feedback. You can appeal this rejection.",
+  },
+  removed: {
+    label: 'Taken down',
+    detail: 'This post has been removed. You can appeal to request that it be reposted.',
   },
 };
 
@@ -144,6 +149,7 @@ export default function ActivitiesScreen() {
             </View>
             {artworks.length ? (
               artworks.map((artwork) => {
+                const appealLabel = artwork.status === 'removed' ? 'Appeal takedown' : 'Appeal rejection';
                 const copy = artwork.status === 'declined' && artwork.automated_block_reason === 'high_similarity'
                   ? { label: 'Auto-declined', detail: 'High similarity detected. You can appeal with authorship or permission evidence.' }
                   : STATUS_COPY[artwork.status];
@@ -162,9 +168,12 @@ export default function ActivitiesScreen() {
                     {artwork.status === 'declined' && !!artwork.decline_reason && (
                       <Text style={styles.reason}>Feedback: {artwork.decline_reason}</Text>
                     )}
-                    {artwork.status === 'declined' && (
-                      <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Appeal rejection of ${artwork.title}`} style={styles.trackButton} onPress={() => router.push({ pathname: "/support", params: { artworkId: String(artwork.id) } })}>
-                        <Text style={styles.trackButtonText}>Appeal rejection</Text>
+                    {artwork.status === 'removed' && !!artwork.takedown_reason && (
+                      <Text style={styles.reason}>Takedown reason: {artwork.takedown_reason}</Text>
+                    )}
+                    {(artwork.status === 'declined' || artwork.status === 'removed') && (
+                      <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${appealLabel} of ${artwork.title}`} style={styles.trackButton} onPress={() => router.push({ pathname: "/support", params: { artworkId: String(artwork.id) } })}>
+                        <Text style={styles.trackButtonText}>{appealLabel}</Text>
                       </TouchableOpacity>
                     )}
                   </View>
@@ -298,6 +307,7 @@ tabBar: {
   status_pending: { backgroundColor: '#FFF0CD' },
   status_approved: { backgroundColor: '#DCEBDD' },
   status_declined: { backgroundColor: '#F8DEDE' },
+  status_removed: { backgroundColor: '#F8DEDE' },
   statusText: {
     color: '#624B43',
     fontSize: 10,

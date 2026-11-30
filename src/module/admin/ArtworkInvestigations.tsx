@@ -2,6 +2,7 @@ import Skeleton from '@/components/Skeleton';
 import { Text, TextInput } from '@/components/Typography';
 import { purchaseRequest } from '@/services/purchases';
 import ArtworkHistoryPanel from '@/module/blockchain/ArtworkHistoryPanel';
+import ArtworkTakedownButton from '@/module/artwork/components/ArtworkTakedownButton';
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useAdminRefresh } from './AdminRefresh';
@@ -51,6 +52,10 @@ export default function ArtworkInvestigations() {
       <Text style={adminType.sectionTitle}>{row.title}</Text>
       <Text>Listing #{row.id} · @{row.artist} · {row.status}</Text>
       <ArtworkHistoryPanel artworkId={row.id} buttonLabel="Open investigation" />
+      {(row.status === 'approved' || row.status === 'removed') && <ArtworkTakedownButton key={row.status}
+        artworkId={row.id} repost={row.status === 'removed'}
+        onComplete={() => setRows(previous => previous.map(item => item.id === row.id
+          ? { ...item, status: row.status === 'removed' ? 'approved' : 'removed' } : item))} />}
     </View>)}
     {busy && <Skeleton layout="list" />}
     {!!next && <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={() => void load(next)} style={s.button}><Text style={s.buttonText}>Load more artworks</Text></TouchableOpacity>}

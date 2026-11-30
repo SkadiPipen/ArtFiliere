@@ -5,6 +5,7 @@ import { Text, TextInput } from '@/components/Typography';
 import ReviewTransition from './ReviewTransition';
 import SimilarityAssessment, { type SimilarityMatch } from './SimilarityAssessment';
 import ZoomableArtwork from '@/module/artwork/components/ZoomableArtwork';
+import ArtworkTakedownButton from '@/module/artwork/components/ArtworkTakedownButton';
 import ArtistRecordReviews from './ArtistRecordReviews';
 import { auth } from "@/firebase/config";
 import API_URL from "@/services/api";
@@ -46,13 +47,13 @@ type Artwork = {
   material_cost?: string;
   tags?: string[];
   auction_request?: any;
-  status: "pending" | "approved" | "declined";
+  status: "pending" | "approved" | "declined" | "removed";
   decline_reason?: string;
   automated_block_reason?: string;
   ai_screening?: ScreeningScore & { threshold: number; review_status: string; review_note?: string; images?: (ScreeningScore & { image_index: number })[] } | null;
   similarity_matches: SimilarityMatch[];
 };
-const label = (value: string) => value.replace("_", " ");
+const label = (value: string) => value === 'removed' ? 'Taken down' : value.replace("_", " ");
 
 export default function CreativeDashboardScreen({ embedded = false }: { embedded?: boolean }) {
   const { requestLogout, logoutConfirmation } = useLogoutConfirmation();
@@ -71,13 +72,14 @@ export default function CreativeDashboardScreen({ embedded = false }: { embedded
   const [reason, setReason] = useState("");
   const [reviewNote, setReviewNote] = useState('');
   useEffect(() => { setReviewNote(''); }, [selected?.id]);
-  const readOnlyBlock = !!selected?.automated_block_reason && selected.automated_block_reason !== 'high_similarity';
+  const legacyAIBlock = selected?.automated_block_reason === 'high_ai_score';
+  const readOnlyBlock = !!selected?.automated_block_reason && selected.automated_block_reason !== 'high_similarity' && !legacyAIBlock;
   const needsSimilarityReason = !!selected?.similarity_matches.length;
   const [aiNote, setAiNote] = useState('');
   useEffect(() => { setAiNote(''); }, [selected?.id]);
   const [declining, setDeclining] = useState(false);
   const [saving, setSaving] = useState(false);
-  const approvalDisabled = saving || (selected?.ai_screening?.status === 'review_required' && selected.ai_screening.review_status !== 'cleared') || (needsSimilarityReason && reviewNote.trim().length < 20);
+  const approvalDisabled = saving || (needsSimilarityReason && reviewNote.trim().length < 20);
   const token = async () => {
     if (!auth.currentUser) throw new Error("Please log in again.");
     return auth.currentUser.getIdToken();
@@ -121,10 +123,11 @@ export default function CreativeDashboardScreen({ embedded = false }: { embedded
       Alert.alert("Artwork review", "This artwork is unavailable. Refresh the artwork list.");
       return;
     }
-    setActiveTab(artwork.automated_block_reason ? 'auto_blocked' : artwork.status); setSelected(artwork);
+    setActiveTab(artwork.status !== 'removed' && artwork.automated_block_reason ? 'auto_blocked' : artwork.status); setSelected(artwork);
     setDeclining(false); setReason("");
   }, [loading, items, artworkId]);
-  const visibleItems = items.filter((artwork) => activeTab === 'auto_blocked' ? !!artwork.automated_block_reason : artwork.status === activeTab && !artwork.automated_block_reason);
+  const autoBlocked = (artwork: Artwork) => artwork.status !== 'removed' && !!artwork.automated_block_reason;
+  const visibleItems = items.filter((artwork) => activeTab === 'auto_blocked' ? autoBlocked(artwork) : artwork.status === activeTab && !autoBlocked(artwork));
   const pendingCount = items.filter(
     (artwork) => artwork.status === "pending",
   ).length;
@@ -239,7 +242,8 @@ export default function CreativeDashboardScreen({ embedded = false }: { embedded
               Declined ({items.filter(item => item.status === "declined" && !item.automated_block_reason).length})
             </Text>
           </TouchableOpacity>
-          <TouchableOpacity style={[s.tab, activeTab === 'auto_blocked' && s.tabActive]} onPress={() => setActiveTab('auto_blocked')}><Text style={[s.tabText, activeTab === 'auto_blocked' && s.tabTextActive]}>Auto-blocked ({items.filter(item => !!item.automated_block_reason).length})</Text></TouchableOpacity>
+          <TouchableOpacity style={[s.tab, activeTab === 'auto_blocked' && s.tabActive]} onPress={() => setActiveTab('auto_blocked')}><Text style={[s.tabText, activeTab === 'auto_blocked' && s.tabTextActive]}>Auto-blocked ({items.filter(autoBlocked).length})</Text></TouchableOpacity>
+          <TouchableOpacity style={[s.tab, activeTab === 'removed' && s.tabActive]} onPress={() => setActiveTab('removed')}><Text style={[s.tabText, activeTab === 'removed' && s.tabTextActive]}>Taken down ({items.filter(item => item.status === 'removed').length})</Text></TouchableOpacity>
         </View>
         {loading ? (
           <Skeleton layout="cards" />
@@ -275,7 +279,7 @@ export default function CreativeDashboardScreen({ embedded = false }: { embedded
                       {pending(item).length === 1 ? "" : "es"} to review
                     </Text>
                   )}
-                  {!!item.automated_block_reason && <Text style={[s.badge, s.alert]}>{item.automated_block_reason === 'high_similarity' ? 'Auto-declined · review available' : 'Auto-blocked · view only'}</Text>}
+                  {!!item.automated_block_reason && <Text style={[s.badge, s.alert]}>{['high_similarity', 'high_ai_score'].includes(item.automated_block_reason) ? 'Auto-declined · review available' : 'Auto-blocked · view only'}</Text>}
                   {(item.ai_screening?.status === 'auto_blocked' || (item.ai_screening?.status === 'review_required' && item.ai_screening.review_status !== 'cleared')) && <Text style={[s.badge, s.alert]}>AI flag</Text>}
                 </View>
               </View>
@@ -331,7 +335,7 @@ export default function CreativeDashboardScreen({ embedded = false }: { embedded
                   <ArtworkVerificationPanel artworkId={selected.id} />
                   </View>
                   <View style={[s.reviewColumn, s.reviewRight, !reviewLandscape && { flex: undefined, width: '100%' }]}>
-                  {!!selected.automated_block_reason && <View style={s.match}><Text style={s.copyResolved}>{readOnlyBlock ? 'Automatically blocked · read-only evidence' : 'Auto-declined for high similarity · moderator review available'}</Text><Text style={s.detailText}>{selected.automated_block_reason === 'high_ai_score' ? 'The AI model score reached the automatic block threshold. This artwork was not published; no moderator decision is required. The score does not prove artwork origin.' : 'This submission was not published. Review the matched artwork history and ownership evidence. A similarity score does not establish copyright infringement.'}</Text></View>}
+                  {!!selected.automated_block_reason && <View style={s.match}><Text style={s.copyResolved}>{readOnlyBlock ? 'Automatically blocked · read-only evidence' : legacyAIBlock ? 'Previously auto-declined for an AI flag' : 'Auto-declined for high similarity · moderator review available'}</Text><Text style={s.detailText}>{legacyAIBlock ? 'You can approve this artwork with the AI generated label or decline it.' : 'This submission was not published. Review the matched artwork history and ownership evidence. A similarity score does not establish copyright infringement.'}</Text></View>}
                   {selected.status === "declined" && !!selected.decline_reason && <Text style={s.copyResolved}>Rejection reason: {selected.decline_reason}</Text>}
                   <Text style={s.detailTitle}>Submitted details</Text>
                   <Text style={s.detailText}>Sale type: {selected.sale_type || "Direct Sell"}</Text>
@@ -366,8 +370,8 @@ export default function CreativeDashboardScreen({ embedded = false }: { embedded
                     <Text style={s.detailText}>{selected.ai_screening.provider_name ? `${selected.ai_screening.provider_name}: ` : ''}{screeningScoreLabel(selected.ai_screening)}</Text>
                     <Text style={s.detailText}>{selected.ai_screening.status === 'auto_blocked' ? 'Automatic block' : 'Screening'} threshold: {(selected.ai_screening.threshold * 100).toFixed(1)}%. The score is not proof of origin.</Text>
                     {selected.ai_screening.images?.map(image => <Text key={image.image_index} style={s.detailText}>{image.image_index === 0 ? 'Cover' : `Additional image ${image.image_index}`}: {screeningScoreLabel(image)} · {image.status !== 'clear' ? 'Flagged' : 'No AI flag'}</Text>)}
-                    {selected.ai_screening.review_status === 'cleared' ? <Text style={s.detailText}>Flag cleared after evidence review: {selected.ai_screening.review_note}</Text> : selected.ai_screening.status === 'review_required' && !readOnlyBlock && <>
-                      <Text style={s.detailText}>Review the artist’s process files, sketches or other supporting evidence before clearing this flag. You can decline the artwork using the normal decision controls.</Text>
+                    {selected.ai_screening.review_status === 'approved_with_label' ? <Text style={s.detailText}>Approved with the AI generated label.</Text> : selected.ai_screening.review_status === 'cleared' ? <Text style={s.detailText}>Evidence review: {selected.ai_screening.review_note}</Text> : selected.ai_screening.status === 'review_required' && !readOnlyBlock && <>
+                      <Text style={s.detailText}>You can approve this artwork with the AI generated label. If you review supporting evidence, you can record it here.</Text>
                       <TextInput accessibilityLabel="Evidence reviewed for AI flag" placeholder="Describe the process evidence reviewed (at least 20 characters)" value={aiNote} onChangeText={setAiNote} maxLength={1000} multiline style={s.reason} />
                       <TouchableOpacity accessibilityRole="button" disabled={saving || aiNote.trim().length < 20} onPress={clearAIFlag} style={[s.notCopy, (saving || aiNote.trim().length < 20) && s.disabled]}><Text style={s.notCopyText}>Record evidence and clear AI flag</Text></TouchableOpacity>
                     </>}
@@ -392,6 +396,16 @@ export default function CreativeDashboardScreen({ embedded = false }: { embedded
                     selected.similarity_matches.map((match) => (
                       <SimilarityAssessment key={match.id} match={match} onInspect={(uri, title) => setViewingImage({ uri, label: title })} />
                     ))
+                  )}
+                  {(selected.status === 'approved' || selected.status === 'removed') && (
+                    <View style={{ marginTop: 12 }}>
+                      <ArtworkTakedownButton key={selected.status} artworkId={selected.id} repost={selected.status === 'removed'}
+                        onComplete={() => {
+                          const status = selected.status === 'removed' ? 'approved' : 'removed';
+                          replaceArtwork({ ...selected, status });
+                          setActiveTab(status);
+                        }} />
+                    </View>
                   )}
                   {!readOnlyBlock && (selected.status === "pending" || selected.status === "declined") && (
                     <View style={s.decision}>

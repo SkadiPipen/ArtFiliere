@@ -18,6 +18,7 @@ import { Modal, Platform, ScrollView, StyleSheet, TouchableOpacity, View, useWin
 import { SafeAreaView } from "react-native-safe-area-context";
 
 type Artwork = {
+  ai_generated?: boolean;
   categories?: string[];
   category_labels?: string[];
   id: number | string;
@@ -217,7 +218,7 @@ export default function MyPortfolioScreen() {
                   })
                 }
               >
-                {artwork.image_data ? <ProductImage source={{ uri: artwork.image_data }} style={s.image} /> : <View style={[s.image, { justifyContent: "center", alignItems: "center" }]}><Text>Completed commission</Text></View>}
+                {artwork.image_data ? <ProductImage source={{ uri: artwork.image_data }} style={s.image} aiGenerated={artwork.ai_generated} /> : <View style={[s.image, { justifyContent: "center", alignItems: "center" }]}><Text>Completed commission</Text></View>}
                 <View style={s.cardBody}>
                   <View style={s.cardTop}>
                     <Text style={s.artTitle} numberOfLines={1}>
